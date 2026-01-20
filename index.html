@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>iPhone風問題アプリ 完全版</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#000;color:#fff;background-size:cover;background-position:center;background-repeat:no-repeat;}
+button{cursor:pointer}
+.screen{display:none;padding:12px;min-height:100vh;background:rgba(0,0,0,0.55);}
+.screen.active{display:block}
+.home-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:40px;}
+.btn{background:rgba(30,30,30,0.9);border-radius:18px;padding:22px;text-align:center;font-size:22px;box-shadow:0 4px 10px rgba(0,0,0,.6);}
+.btn span{display:block;font-size:14px;margin-top:6px;}
+.small-btn{background:#007bff;border:none;border-radius:8px;padding:6px 12px;color:#fff;font-size:13px;margin-bottom:8px;}
+input,textarea,select{width:100%;background:rgba(40,40,40,.9);color:#fff;border:1px solid #555;border-radius:8px;padding:8px;margin-bottom:6px;font-size:14px;}
+textarea{resize:vertical;min-height:10em;max-height:none;}
+.card-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
+.card,.devCard{background:rgba(30,30,30,.95);border-radius:14px;overflow:hidden;}
+.devCard{overflow: visible;}
+.card img,.devCard img{width:100%;height:auto;max-height:120px;object-fit:contain;display:block;margin:0 auto;}
+.card-title,.devCard-title{padding:6px;text-align:center;font-size:14px;}
+.problem-block{background:rgba(40,40,40,.95);border-radius:12px;padding:10px;margin-bottom:10px;}
+.media-preview{width:60px;height:60px;object-fit:cover;margin:2px;border-radius:6px;}
+.media-preview-container{display:flex;flex-wrap:wrap;align-items:center;margin-bottom:4px;}
+.remove-btn{background:#c33;color:#fff;border:none;border-radius:50%;width:20px;height:20px;font-size:14px;line-height:18px;text-align:center;margin-left:2px;cursor:pointer;}
+.choice-container{margin:6px 0;}
+.media-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px;}
+.media-card{background:#222;border-radius:10px;padding:5px;}
+.media-card img,.media-card video{width:100%;height:auto;max-height:300px;object-fit:contain;}
+.media-card audio{width:100%;margin-top:4px;}
+#mediaModal{position:fixed;inset:0;background:rgba(0,0,0,.85);display:none;justify-content:center;align-items:center;z-index:9999;}
+#mediaModalContent{max-width:90%;max-height:90%;}
+#mediaModalContent img,#mediaModalContent video,#mediaModalContent audio{width:100%;}
+#mediaModalClose{position:absolute;top:16px;right:16px;font-size:26px;}
+</style>
+</head>
+<body>
+
+<!-- ホーム -->
+<div id="home" class="screen active">
+  <div class="home-grid">
+  
+    <div class="btn" id="scenarioListBtn">💌<span>問題一覧</span></div>
+    <div class="btn" id="devModeBtn">📖<span>開発者モード</span></div>
+    <div class="btn" id="wallpaperBtn">📸<span>壁紙変更</span></div>
+    <div class="btn" id="importBtn">📂<span>インポート</span></div>
+    <div class="btn" id="exportBtn">💾<span>エクスポート</span></div>
+  </div>
+</div>
+
+<!-- 壁紙 -->
+<div id="wallpaperScreen" class="screen">
+  <button class="small-btn">←戻る</button>
+  <input type="file" id="wallInput" accept="image/*">
+</div>
+
+<!-- 一覧 -->
+<div id="listScreen" class="screen">
+  <button class="small-btn">←戻る</button>
+  <select id="filterCategory"><option value="">カテゴリーすべて</option></select>
+  <select id="filterGroup"><option value="">グループすべて</option></select>
+  <div id="scenarioGrid" class="card-grid"></div>
+</div>
+
+<!-- 詳細 -->
+<div id="detailScreen" class="screen">
+  <button class="small-btn">←戻る</button>
+  <h3 id="detailTitle"></h3>
+  <div id="detailText"></div>
+  <div id="choiceArea"></div>
+  <input id="userAnswer" placeholder="解答入力">
+  <button class="small-btn" id="checkBtn">解答確認</button>
+  <div id="resultArea"></div>
+</div>
+
+<!-- 開発者 -->
+<div id="devScreen" class="screen">
+  <button class="small-btn">←戻る</button>
+  <input id="titleInput" placeholder="タイトル">
+  <input id="categoryInput" placeholder="カテゴリー">
+  <input id="groupInput" placeholder="グループ">
+  <label>サムネイル</label><input type="file" id="thumbInput" accept="image/*">
+  <div id="problemContainer"></div>
+  <button class="small-btn" id="addProblemBtn">＋問題セット</button>
+  <button class="small-btn" id="saveBtn">保存</button>
+  <h3>保存済みテンプレート</h3>
+  <div id="devScenarioList" class="card-grid"></div>
+  <input type="file" id="importFile" hidden>
+</div>
+
+<!-- モーダル -->
+<div id="mediaModal">
+  <div id="mediaModalClose">×</div>
+  <div id="mediaModalContent"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+<script>
+
+let db, editingId=null, currentSetIndex=0,
+    problemSetCounter=0, currentScenario, currentSetId=null, answeredCorrectly=false, branchHistory={};
+
+window.addEventListener("DOMContentLoaded",()=>{
+  const qs=id=>document.getElementById(id);
+  const show=id=>{document.querySelectorAll(".screen").forEach(s=>s.classList.remove("active")); qs(id).classList.add("active");};
+
+  window.goHome=()=>show("home");
+  window.backToList=()=>show("listScreen");
+
+  ["wallpaperScreen","listScreen","detailScreen","devScreen"].forEach(id=>{
+    qs(id).querySelector("button").onclick = goHome;
+  });
+
+  /* IndexedDB */
+  const req=indexedDB.open("ScenarioDB",1);
+  req.onupgradeneeded=e=>{
+    db=e.target.result;
+    if(!db.objectStoreNames.contains("scenarios")) db.createObjectStore("scenarios",{keyPath:"id",autoIncrement:true});
+    if(!db.objectStoreNames.contains("logs")) db.createObjectStore("logs",{keyPath:"id",autoIncrement:true});
+  };
+  req.onsuccess=e=>{ db=e.target.result; loadWallpaper(); loadCards(); loadDevList(); };
+
+  /* ホーム */
+  qs("devModeBtn").onclick=()=>show("devScreen");
+  qs("scenarioListBtn").onclick=()=>{updateFilterOptions(); loadCards(); show("listScreen");};
+
+  qs("wallpaperBtn").onclick=()=>show("wallpaperScreen");
+  qs("addProblemBtn").onclick=()=>addProblem();
+  qs("saveBtn").onclick=saveScenario;
+  qs("importBtn").onclick=()=>qs("importFile").click();
+  qs("exportBtn").onclick=exportScenarios;
+  qs("importFile").onchange=importScenarios;
+
+  /* 壁紙 */
+  async function readFile(f){return new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result);fr.readAsDataURL(f);});}
+  qs("wallInput").onchange=async e=>{
+    const d=await readFile(e.target.files[0]);
+    localStorage.setItem("wall",d);
+    document.body.style.backgroundImage=`url(${d})`;
+  };
+  function loadWallpaper(){ const w=localStorage.getItem("wall"); if(w) document.body.style.backgroundImage=`url(${w})`; }
+
+/* 分岐追加ヘルパー */
+
+function addChoice(choiceList, data = {}){
+  const div = document.createElement("div");
+  div.className = "choice-row";
+
+  const inp = document.createElement("input");
+  inp.placeholder = "選択肢ワード";
+  inp.value = data.word || "";
+
+  const sel = document.createElement("select");
+
+  // ★ 復元用に一旦IDだけ保存
+  sel.dataset.nextSetId = data.nextSetId || "";
+
+  const del = document.createElement("button");
+  del.textContent = "×";
+  del.className = "remove-btn";
+  del.onclick = () => div.remove();
+
+  div.appendChild(inp);
+  div.appendChild(sel);
+  div.appendChild(del);
+  choiceList.appendChild(div);
+}
+
+function rebuildAllBranchSelects(){
+  document.querySelectorAll(".choice-row select").forEach(sel=>{
+    const restore = sel.dataset.nextSetId || "";
+
+    sel.innerHTML = "<option value=''>次のセット選択</option>";
+    document.querySelectorAll(".problem-block").forEach(pb=>{
+      const opt = document.createElement("option");
+      opt.value = pb.dataset.setId;
+      opt.textContent = pb.dataset.setName;
+      sel.appendChild(opt);
+    });
+
+    sel.value = restore;
+  });
+}
+
+ 
+  /* 問題作成 */
+  function addProblem(p={}, existingSetId, existingSetName){
+  let setId;
+
+if (existingSetId) {
+  // 編集モード：既存IDを使う & カウンタ追従
+  const num = Number(existingSetId.replace("set", ""));
+  if (!isNaN(num)) {
+    problemSetCounter = Math.max(problemSetCounter, num);
+  }
+  setId = existingSetId;
+} else {
+  // 新規追加：ここでだけインクリメント
+  problemSetCounter++;
+  setId = "set" + problemSetCounter;
+}
+    const setName = existingSetName || "セット"+problemSetCounter;
+
+    const b=document.createElement("div"); b.className="problem-block"; b.dataset.setId=setId; b.dataset.setName=setName;
+    const title=document.createElement("div"); title.textContent=setName; title.style.fontWeight="bold"; b.appendChild(title);
+
+    const q=document.createElement("textarea"); q.placeholder="問題文"; q.value=p.q||""; b.appendChild(q);
+    const h=document.createElement("textarea"); h.placeholder="ヒント"; h.value=p.h||""; b.appendChild(h);
+    const a=document.createElement("input"); a.placeholder="正解ワード"; a.value=p.a||""; b.appendChild(a);
+
+    const hintDiv=document.createElement("div"); hintDiv.className="media-preview-container"; b.appendChild(hintDiv);
+    const hintInput=document.createElement("input"); hintInput.type="file"; hintInput.multiple=true; b.appendChild(hintInput);
+
+    const rewardDiv=document.createElement("div"); rewardDiv.className="media-preview-container"; b.appendChild(rewardDiv);
+    const rewardInput=document.createElement("input"); rewardInput.type="file"; rewardInput.multiple=true; b.appendChild(rewardInput);
+
+    let hintFiles=p.hintMedia||[], rewardFiles=p.rewardMedia||[];
+
+    async function previewFiles(container,arr){
+      container.innerHTML="";
+      arr.forEach((f,i)=>{
+        const img=document.createElement("img"); img.src=f.data; img.className="media-preview";
+        const del=document.createElement("button"); del.textContent="×"; del.className="remove-btn"; del.onclick=()=>{arr.splice(i,1); previewFiles(container,arr);};
+        container.appendChild(img); container.appendChild(del);
+      });
+    }
+    hintInput.onchange=async e=>{for(const f of e.target.files){hintFiles.push({type:f.type,data:await readFile(f)});} previewFiles(hintDiv,hintFiles);}
+    rewardInput.onchange=async e=>{for(const f of e.target.files){rewardFiles.push({type:f.type,data:await readFile(f)});} previewFiles(rewardDiv,rewardFiles);}
+    if(hintFiles.length>0) previewFiles(hintDiv,hintFiles);
+    if(rewardFiles.length>0) previewFiles(rewardDiv,rewardFiles);
+    b.hintMedia=hintFiles; b.rewardMedia=rewardFiles;
+
+    // 分岐
+    const choiceContainer=document.createElement("div"); choiceContainer.className="choice-container"; b.appendChild(choiceContainer);
+    const choiceBtn=document.createElement("button"); choiceBtn.textContent="＋分岐選択肢"; choiceBtn.className="small-btn"; choiceContainer.appendChild(choiceBtn);
+    const choiceList=document.createElement("div"); choiceContainer.appendChild(choiceList);
+   choiceBtn.onclick = ()=>{
+  addChoice(choiceList);
+  rebuildAllBranchSelects(); // ★ 追加
+};
+
+    // 編集時既存分岐の復元
+   if(p.choices && p.choices.length>0){
+  p.choices.forEach(ch =>
+    addChoice(choiceList, {
+      word: ch.word,
+      nextSetId: ch.nextSetId
+    })
+  );
+  rebuildAllBranchSelects(); // ★ これをここに必ず追加
+}
+
+    const delBtn=document.createElement("button"); delBtn.textContent="削除"; delBtn.className="small-btn"; delBtn.onclick=()=>b.remove(); b.appendChild(delBtn);
+
+    qs("problemContainer").appendChild(b);
+  }
+
+  /* 保存 */
+  async function saveScenario(){
+    const problems=[];
+    document.querySelectorAll(".problem-block").forEach(pb=>{
+      const choices=[];
+pb.querySelectorAll(".choice-container .choice-row").forEach(c=>{
+        const inp=c.querySelector("input"), sel=c.querySelector("select");
+        if(inp && sel && inp.value.trim()) choices.push({word:inp.value.trim(),nextSetId:sel.value});
+      });
+      problems.push({
+        setId:pb.dataset.setId,
+        setName:pb.dataset.setName,
+        q:pb.children[1].value,
+        h:pb.children[2].value,
+        a:pb.children[3].value,
+        hintMedia:pb.hintMedia||[],
+        rewardMedia:pb.rewardMedia||[],
+        choices
+      });
+    });
+
+    const data={
+      id: editingId||undefined,
+      title:qs("titleInput").value,
+      category:qs("categoryInput").value,
+      group:qs("groupInput").value,
+      thumb:qs("thumbInput").files[0]?await readFile(qs("thumbInput").files[0]):(editingScenario?.thumb||""),
+      problems
+    };
+
+    const store=db.transaction("scenarios","readwrite").objectStore("scenarios");
+    (editingId?store.put(data):store.add(data)).onsuccess=()=>{
+      alert("保存完了"); editingId=null; editingScenario=null;
+      qs("problemContainer").innerHTML="";
+
+      loadCards(); loadDevList();
+    };
+  }
+
+  /* 一覧表示 */
+  function updateFilterOptions(){
+    const categories=new Set(), groups=new Set();
+    db.transaction("scenarios").objectStore("scenarios").getAll().onsuccess=e=>{
+      e.target.result.forEach(s=>{if(s.category) categories.add(s.category); if(s.group) groups.add(s.group);});
+      const fc=qs("filterCategory"); fc.innerHTML="<option value=''>カテゴリーすべて</option>"; categories.forEach(c=>fc.innerHTML+=`<option value="${c}">${c}</option>`);
+      const fg=qs("filterGroup"); fg.innerHTML="<option value=''>グループすべて</option>"; groups.forEach(g=>fg.innerHTML+=`<option value="${g}">${g}</option>`);
+    };
+  }
+  function loadCards(){
+    const g=qs("scenarioGrid"); g.innerHTML="";
+    const catFilter=qs("filterCategory").value, groupFilter=qs("filterGroup").value;
+    db.transaction("scenarios").objectStore("scenarios").getAll().onsuccess=e=>{
+      e.target.result.forEach(s=>{
+        if(catFilter&&s.category!==catFilter) return;
+        if(groupFilter&&s.group!==groupFilter) return;
+        const c=document.createElement("div"); c.className="card";
+
+const hasMedia = s.problems.some(p =>
+  (p.hintMedia && p.hintMedia.length) ||
+  (p.rewardMedia && p.rewardMedia.length)
+);
+
+c.innerHTML = `
+  <img src="${s.thumb}">
+  <div class="card-title">${s.title}</div>
+  ${hasMedia ? "<div style='font-size:12px;opacity:.7;text-align:center'>📷 メディアあり</div>" : ""}
+`;
+
+        c.onclick=()=>openDetail(s); g.appendChild(c);
+      });
+    };
+  }
+  qs("filterCategory").onchange=loadCards; qs("filterGroup").onchange=loadCards;
+
+  /* 詳細画面 */
+  function openDetail(s){
+   currentScenario = s;
+answeredCorrectly = false; // 正解状態だけはリセット
+// 
+currentSetId = null;
+    show("detailScreen"); qs("detailTitle").textContent=s.title;
+    qs("detailText").innerHTML=""; qs("choiceArea").innerHTML=""; qs("resultArea").textContent=""; qs("userAnswer").value="";
+   
+
+    function renderSet(index){
+      const set=s.problems[index]; if(!set) return;
+      currentSetIndex=index; currentSetId=set.setId;
+      document.querySelectorAll(".rewardMedia").forEach(el=>el.remove());
+      qs("detailText").innerHTML=""; qs("choiceArea").innerHTML="";
+      const qDiv=document.createElement("div"); qDiv.innerHTML=set.q+"<br>";
+      const hint=document.createElement("i"); hint.textContent=set.h||""; hint.style.opacity=0.5; qDiv.appendChild(hint);
+      qs("detailText").appendChild(qDiv);
+
+// ▼ ヒント画像表示（★追加）
+set.hintMedia?.forEach(m=>{
+  const md=document.createElement("div");
+  md.className="media-card hintMedia";
+  if(m.type.startsWith("image")) md.innerHTML=`<img src="${m.data}">`;
+  if(m.type.startsWith("video")) md.innerHTML=`<video src="${m.data}" controls></video>`;
+  if(m.type.startsWith("audio")) md.innerHTML=`<audio src="${m.data}" controls></audio>`;
+  qs("detailText").appendChild(md);
+});
+
+      set.rewardMedia?.forEach(m=>{
+        const md=document.createElement("div"); md.className="media-card rewardMedia"; md.dataset.setId=set.setId; md.style.display="none";
+        if(m.type.startsWith("image")) md.innerHTML=`<img src="${m.data}">`;
+        if(m.type.startsWith("video")) md.innerHTML=`<video src="${m.data}" controls></video>`;
+        if(m.type.startsWith("audio")) md.innerHTML=`<audio src="${m.data}" controls></audio>`;
+        qs("detailText").appendChild(md);
+      });
+     set.choices?.forEach(ch=>{
+  const btn = document.createElement("button");
+  btn.className = "small-btn";
+  btn.textContent = ch.word;
+
+  // ★ すでに分岐履歴がある場合
+  if (branchHistory[currentSetId]) {
+    // 選ばれたルートだけ有効
+    if (branchHistory[currentSetId] !== ch.nextSetId) {
+      btn.disabled = true;
+      btn.style.opacity = 0.4;
+    }
+  }
+
+ btn.onclick = () => {
+  if (!branchHistory[currentSetId]) {
+    branchHistory[currentSetId] = ch.nextSetId;
+
+    // IndexedDB に保存
+    const tx = db.transaction("logs", "readwrite");
+    const store = tx.objectStore("logs");
+    store.put({ scenarioId: s.id, setId: currentSetId, chosenNextSetId: ch.nextSetId });
+  }
+
+  const nextIndex = s.problems.findIndex(p => p.setId === branchHistory[currentSetId]);
+  if (nextIndex !== -1) renderSet(nextIndex);
+  else alert("次のセットが見つかりません");
+};
+
+  qs("choiceArea").appendChild(btn);
+});
+
+}
+
+renderSet(0);
+
+   qs("checkBtn").onclick = () => {
+  if(answeredCorrectly) return;
+  const v = qs("userAnswer").value.trim(); if(!v) return;
+  const currentSet = s.problems[currentSetIndex];
+  const ok = v === currentSet.a;
+  qs("resultArea").textContent = ok ? "正解！" : "不正解";
+  document.querySelectorAll(".rewardMedia").forEach(el=>el.style.display="none");
+
+  if(ok){
+    document.querySelectorAll(`.rewardMedia[data-set-id="${currentSetId}"]`).forEach(el=>el.style.display="block");
+    answeredCorrectly = true;
+
+    // ★ IndexedDB に正解を保存
+    const tx = db.transaction("logs","readwrite");
+    const store = tx.objectStore("logs");
+    store.put({ scenarioId: s.id, setId: currentSetId, answered:true });
+  }
+};
+  }
+
+  /* 開発者一覧 */
+  function loadDevList(){
+    const g=qs("devScenarioList"); g.innerHTML="";
+    db.transaction("scenarios").objectStore("scenarios").getAll().onsuccess=e=>{
+      e.target.result.forEach(s=>{
+        const d=document.createElement("div"); d.className="devCard";
+        d.innerHTML=`<img src="${s.thumb}"><div class="devCard-title">${s.title}</div>
+        <div class="devCard-btns">
+          <button class="small-btn editBtn">編集</button>
+          <button class="small-btn delBtn">削除</button>
+        </div>`;
+        d.querySelector(".editBtn").onclick=()=>{editingId=s.id; editingScenario=s; editScenario(s);};
+        d.querySelector(".delBtn").onclick=()=>{if(confirm("削除しますか？")) db.transaction("scenarios","readwrite").objectStore("scenarios").delete(s.id).onsuccess=()=>{loadDevList(); loadCards();}}; 
+        g.appendChild(d);
+      });
+    };
+  }
+ function editScenario(s){
+  qs("titleInput").value = s.title || "";
+  qs("categoryInput").value = s.category || "";
+  qs("groupInput").value = s.group || "";
+  qs("problemContainer").innerHTML = "";
+  problemSetCounter = 0;
+
+  s.problems?.forEach(p =>
+    addProblem(p, p.setId, p.setName)
+  );
+
+  rebuildAllBranchSelects();
+  show("devScreen");
+}
+  /* Export / Import */
+  function exportScenarios(){
+    const zip=new JSZip();
+    db.transaction("scenarios").objectStore("scenarios").getAll().onsuccess=e=>{
+      zip.file("scenarios.json",JSON.stringify(e.target.result));
+      zip.generateAsync({type:"blob"}).then(b=>{ const a=document.createElement("a"); a.href=URL.createObjectURL(b); a.download="scenarios.zip"; a.click(); });
+    };
+  }
+  function importScenarios(e){
+    JSZip.loadAsync(e.target.files[0]).then(z=>{ z.file("scenarios.json").async("string").then(t=>{
+      const arr=JSON.parse(t); const st=db.transaction("scenarios","readwrite").objectStore("scenarios"); arr.forEach(s=>st.put(s)); loadCards(); loadDevList();
+    });});
+  }
+
+});
+</script>
+</body>
+</html>
